@@ -1,12 +1,10 @@
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use base64::Engine as _;
-use serde::Deserialize;
 
 use crate::url::parse_link;
 
@@ -17,7 +15,7 @@ pub struct Clip {
     pub text: String,
 }
 
-/// Uma fonte de histórico da área de transferência (dms, cliphist, …).
+/// Uma fonte de histórico da área de transferência (cliphist, …).
 pub trait HistorySource: Send + Sync {
     fn name(&self) -> &str;
     /// Itens de texto do histórico, do mais antigo para o mais recente.
@@ -130,34 +128,32 @@ impl Drop for Watcher {
     }
 }
 
-/// Histórico do DankMaterialShell (`dms clipboard history --json`).
-pub struct Dms;
+/// Histórico do cliphist (`cliphist list`), alimentado por `wl-paste --watch cliphist store`.
+pub struct Cliphist;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DmsEntry {
-    id: u64,
-    #[serde(default)]
-    is_image: bool,
-    #[serde(default)]
-    preview: String,
-    #[serde(default)]
-    size: usize,
-}
+/// Largura da prévia pedida ao `cliphist list`: links mais longos vêm truncados (com `…`)
+/// e são lidos por inteiro com `cliphist decode`.
+const PREVIEW_WIDTH: &str = "4096";
 
-#[derive(Deserialize)]
-struct DmsFullEntry {
-    data: String,
-}
-
-fn run_dms(args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("dms")
+fn run_cliphist(args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>> {
+    let mut child = Command::new("cliphist")
         .args(args)
-        .output()
-        .context("não foi possível executar `dms` (está instalado?)")?;
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("não foi possível executar `cliphist` (está instalado?)")?;
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        pipe.write_all(input.as_bytes())?;
+    }
+    let output = child.wait_with_output()?;
     if !output.status.success() {
         bail!(
-            "`dms {}` falhou: {}",
+            "`cliphist {}` falhou: {}",
             args.join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         );
@@ -165,55 +161,57 @@ fn run_dms(args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-impl Dms {
-    /// O `preview` pode vir truncado; nesse caso busca o conteúdo completo.
-    fn full_text(entry: &DmsEntry) -> Result<String> {
-        let out = run_dms(&["clipboard", "get", &entry.id.to_string(), "--json"])?;
-        let full: DmsFullEntry = serde_json::from_slice(&out)?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(full.data.trim())?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
+/// Lê a saída do `cliphist list` (`id<TAB>prévia`, do mais recente para o mais antigo),
+/// sem as imagens e outros dados binários.
+fn parse_list(out: &str) -> Vec<(u64, &str)> {
+    out.lines()
+        .filter_map(|line| {
+            let (id, preview) = line.split_once('\t')?;
+            Some((id.trim().parse().ok()?, preview))
+        })
+        .filter(|(_, preview)| !preview.starts_with("[[ binary data "))
+        .collect()
 }
 
-impl HistorySource for Dms {
+impl HistorySource for Cliphist {
     fn name(&self) -> &str {
-        "dms"
+        "cliphist"
     }
 
     fn clips(&self) -> Result<Vec<Clip>> {
-        let out = run_dms(&["clipboard", "history", "--json"])?;
-        let entries: Vec<DmsEntry> = serde_json::from_slice(&out)
-            .context("saída inesperada de `dms clipboard history --json`")?;
-        let mut clips = Vec::with_capacity(entries.len());
-        // O dms lista do mais recente para o mais antigo.
-        for entry in entries.iter().rev().filter(|e| !e.is_image) {
-            let truncated = entry.preview.len() < entry.size;
-            let text = if truncated && entry.preview.trim_start().starts_with("http") {
-                Self::full_text(entry)?
+        let out = run_cliphist(&["-preview-width", PREVIEW_WIDTH, "list"], None)?;
+        let out = String::from_utf8_lossy(&out);
+        let mut clips = Vec::new();
+        for (id, preview) in parse_list(&out).into_iter().rev() {
+            // A prévia junta os espaços e corta o texto longo com `…`.
+            let text = if preview.starts_with("http") && preview.ends_with('…') {
+                let full = run_cliphist(&["decode", &id.to_string()], None)?;
+                String::from_utf8_lossy(&full).into_owned()
             } else {
-                entry.preview.clone()
+                preview.to_owned()
             };
-            clips.push(Clip { id: entry.id, text });
+            clips.push(Clip { id, text });
         }
         Ok(clips)
     }
 
     fn delete(&self, id: u64) -> Result<()> {
-        run_dms(&["clipboard", "delete", &id.to_string()]).map(drop)
+        run_cliphist(&["delete"], Some(&format!("{id}\t\n"))).map(drop)
     }
 
     fn clear(&self) -> Result<()> {
-        run_dms(&["clipboard", "clear"]).map(drop)
+        run_cliphist(&["wipe"], None).map(drop)
     }
 
     fn watch(&self) -> Result<Child> {
-        Command::new("dms")
-            .args(["clipboard", "watch", "--json"])
+        // O cliphist não acompanha mudanças: o `wl-paste` escreve uma linha a cada cópia.
+        Command::new("wl-paste")
+            .args(["--watch", "sh", "-c", "cat >/dev/null; echo"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .context("não foi possível executar `dms clipboard watch`")
+            .context("não foi possível executar `wl-paste --watch`")
     }
 }
 
@@ -273,6 +271,15 @@ mod tests {
         assert_eq!(
             fetch_links(&sample()).unwrap(),
             vec!["https://youtu.be/a", "https://youtu.be/b"]
+        );
+    }
+
+    #[test]
+    fn parses_cliphist_list() {
+        let out = "3\thttps://youtu.be/a\n2\t[[ binary data 15 KiB png 10x10 ]]\n1\tum texto\tcom tab\nlixo\n";
+        assert_eq!(
+            parse_list(out),
+            vec![(3, "https://youtu.be/a"), (1, "um texto\tcom tab")]
         );
     }
 

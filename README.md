@@ -9,7 +9,7 @@ título e duração. Escolha um vídeo e aperte **Enter**.
 
 ## Funcionalidades
 
-- Fila montada a partir do histórico do clipboard (hoje via `dms`), só com links http/https,
+- Fila montada a partir do histórico do clipboard (hoje via `cliphist`), só com links http/https,
   sem repetições e na ordem em que foram copiados. A fila acompanha o histórico: o que é
   copiado entra sozinho, e o que sai da fila sai também do histórico.
 - Itens numerados pela posição na fila, com thumbnail, título e duração (obtidos com o
@@ -33,8 +33,8 @@ título e duração. Escolha um vídeo e aperte **Enter**.
 | GTK **4.18+** e libadwaita **1.7+**, com os arquivos de desenvolvimento | Interface | `pkg-config --modversion gtk4 libadwaita-1` |
 | [mpv](https://mpv.io) | Reproduzir os vídeos | `mpv --version` |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Usado pelo mpv para abrir os links e pelo app para buscar título, duração e thumbnail | `yt-dlp --version` |
-| [DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell) (`dms`) com o gerenciador de clipboard ativo | Ler, acompanhar e editar o histórico da área de transferência | `dms clipboard history --json` |
-| Sessão gráfica Wayland ou X11 | Janela do app | — |
+| [cliphist](https://github.com/sentriz/cliphist) gravando o histórico (`wl-paste --watch cliphist store`) e [wl-clipboard](https://github.com/bugaevc/wl-clipboard) | Ler, acompanhar e editar o histórico da área de transferência | `cliphist list` |
+| Sessão gráfica Wayland | Janela do app e clipboard (`wl-paste`) | — |
 
 Não é preciso instalar OpenSSL: o download das thumbnails usa `rustls`.
 
@@ -43,7 +43,7 @@ Não é preciso instalar OpenSSL: o download das thumbnails usa `rustls`.
 Arch Linux:
 
 ```sh
-sudo pacman -S rustup gtk4 libadwaita pkgconf mpv yt-dlp
+sudo pacman -S rustup gtk4 libadwaita pkgconf mpv yt-dlp cliphist wl-clipboard
 rustup default stable
 ```
 
@@ -51,15 +51,14 @@ Debian/Ubuntu (o `yt-dlp` dos repositórios costuma estar desatualizado; prefira
 oficial do projeto):
 
 ```sh
-sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config mpv curl
+sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config mpv curl cliphist wl-clipboard
 curl https://sh.rustup.rs -sSf | sh
 # yt-dlp: veja https://github.com/yt-dlp/yt-dlp#installation
 ```
 
-Para o `dms`, siga as instruções do
-[DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell). O comando
-`dms clipboard history --json` precisa listar o seu histórico. Ele depende do servidor do
-DMS estar em execução.
+O cliphist só grava o histórico se `wl-paste --watch cliphist store` estiver rodando na
+sessão (por exemplo, no `spawn-at-startup` do niri ou no `exec-once` do Hyprland). O comando
+`cliphist list` precisa listar o seu histórico.
 
 > **Mantenha o yt-dlp atualizado.** Os sites mudam com frequência; quando vídeos param de
 > tocar ou de mostrar título e thumbnail, quase sempre a solução é atualizar o yt-dlp.
@@ -108,7 +107,7 @@ compositor, como o `window-rule` do niri ou o `windowrule` do Hyprland.
 
 1. Copie links de vídeos (YouTube, Vimeo, SoundCloud, …).
 2. A fila acompanha o histórico do clipboard: o app o lê ao abrir, a cada cópia (via
-   `dms clipboard watch`) e quando a janela volta ao foco. A fila passa a ter os links
+   `wl-paste --watch`) e quando a janela volta ao foco. A fila passa a ter os links
    válidos do histórico: os novos entram no fim e os que saíram do histórico saem da fila.
    Se o histórico não tiver nenhum link válido, a fila fica como está.
 
@@ -133,10 +132,10 @@ compositor, como o `window-rule` do niri ou o `windowrule` do Hyprland.
    do item visível que fica abaixo da linha (no Alt+↑/↓, troca de lugar com o visível
    vizinho). O vídeo que está tocando pode ser movido sem parar.
 6. O **✕** de um item o tira da fila e também **exclui o link do histórico do clipboard**
-   (`dms clipboard delete`, todas as cópias dele) e do cache, para que ele não volte.
+   (`cliphist delete`, todas as cópias dele) e do cache, para que ele não volte.
 7. O botão **Limpar** (ou **Ctrl+L**) pede confirmação: clique de novo (ou aperte Ctrl+L de
    novo) em até 4 segundos; Esc cancela. Ele para o mpv e esvazia a fila, **apaga todo o
-   histórico do clipboard** (`dms clipboard clear`, não só os links) e limpa o cache de
+   histórico do clipboard** (`cliphist wipe`, não só os links) e limpa o cache de
    thumbnails, títulos e durações.
 
 ### Cookies do navegador
@@ -216,8 +215,9 @@ cargo clippy --all-targets
 
 | Sintoma | Causa provável / solução |
 |---|---|
-| Status "não foi possível executar `dms`" ou "`dms … ` falhou" | `dms` não instalado, ou o servidor do DankMaterialShell não está em execução. Teste `dms clipboard history --json`. |
-| Um link copiado não entra na fila | Só entram entradas que sejam **apenas** um link http/https; textos com um link no meio são ignorados. Se o `dms clipboard watch` não estiver funcionando, troque de janela e volte: o app relê o histórico ao ganhar foco. |
+| Status "não foi possível executar `cliphist`" ou "`cliphist … ` falhou" | `cliphist` não instalado. Teste `cliphist list`. |
+| A fila fica vazia, mesmo copiando links | O `wl-paste --watch cliphist store` não está rodando, então nada é gravado no histórico. Inicie-o com a sessão. |
+| Um link copiado não entra na fila | Só entram entradas que sejam **apenas** um link http/https; textos com um link no meio são ignorados. Se o `wl-paste --watch` não estiver funcionando, troque de janela e volte: o app relê o histórico ao ganhar foco. |
 | "sem informações" e, no erro do yt-dlp (passe o mouse sobre o item), "Sign in to confirm you're not a bot" | O YouTube pede login para esse vídeo. Escolha no seletor **Cookies** o navegador em que você está logado no YouTube. Se aparecer "could not find … cookies database" ou "cannot decrypt", o navegador escolhido não é o que você usa (ou o chaveiro não está desbloqueado). |
 | Itens com "sem informações" | Atualize o yt-dlp. Passe o mouse sobre o item para ver a mensagem de erro do yt-dlp. |
 | Vídeo marcado com **FALHOU** | O aviso diz qual vídeo não tocou e por quê, e o mpv segue para o próximo da fila. Passe o mouse sobre o item para ver a mensagem original e use o botão ↻ para tentar de novo. Em geral, atualizar o yt-dlp resolve; se o motivo for login, escolha o navegador em **Cookies**. |
@@ -239,7 +239,7 @@ src/
   ui.rs               interface (GTK4/libadwaita): cabeçalho, filtro, lista, rodapé e atalhos
   settings.rs         configurações salvas (e migração das da versão em egui)
   mpv.rs              inicia, reconecta e controla o mpv via JSON IPC
-  history.rs          fontes de histórico do clipboard (trait HistorySource + dms)
+  history.rs          fontes de histórico do clipboard (trait HistorySource + cliphist)
   metadata.rs         título, duração e thumbnail via yt-dlp (4 consultas em paralelo)
   cache.rs            cache em disco dos metadados e das thumbnails
   cookies.rs          navegadores de onde o yt-dlp lê os cookies e escolha do perfil com login

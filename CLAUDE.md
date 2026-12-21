@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Visão geral
 
 App desktop em Rust (GTK4/libadwaita, Linux) que monta uma fila de vídeos a partir do histórico
-do clipboard (`dms clipboard history --json`) e a toca num único processo **mpv** controlado
+do clipboard (`cliphist list`) e a toca num único processo **mpv** controlado
 por JSON IPC. Título, duração e thumbnail vêm do **yt-dlp**. Tudo no projeto (código,
 comentários, mensagens da interface, README e commits) é escrito em **português**.
 
@@ -22,7 +22,7 @@ cargo fmt
 ```
 
 Exige Rust 1.92+ (edition 2024, `gtk4` 0.11) e GTK 4.18+ / libadwaita 1.7+ com os arquivos
-de desenvolvimento. Em tempo de execução precisa de `mpv`, `yt-dlp` e `dms` no `PATH`.
+de desenvolvimento. Em tempo de execução precisa de `mpv`, `yt-dlp`, `cliphist` e `wl-paste` no `PATH`.
 
 ## Arquitetura
 
@@ -77,7 +77,7 @@ vão para o `Fetcher` (`set_cookies`) e para o mpv (`Mpv::set_cookies`, que alte
 `cookies-from-browser` de `ytdl-raw-options` com `change-list` e a reaplica em `start`).
 
 **Sincronia com o histórico.** Não há comando de atualizar: `App::refresh` relê o histórico
-ao abrir, a cada `AppMsg::ClipboardChanged` (o `history::Watcher` roda `dms clipboard watch`)
+ao abrir, a cada `AppMsg::ClipboardChanged` (o `history::Watcher` roda `wl-paste --watch`)
 e quando a janela ganha foco. `apply_history` acerta a fila de forma incremental
 (`sync_plan`): o que saiu do histórico é removido e o que é novo entra no fim, sem mexer na
 ordem, que o usuário reorganiza arrastando (`DragSource` em cada linha, `DropTarget` no
@@ -91,12 +91,13 @@ no espelho ficam em `App::removing` (por `Entry::id`, pois a URL pode se repetir
 `App::adding` (por URL); índices enviados ao mpv vêm de `pending_index`. O ✕
 (`remove_entry`) tira o item do mpv, do cache (`Cache::remove`) e do histórico
 (`history::delete_link`). O Limpar (botão / Ctrl+L, `clear_command`, com segundo clique de
-confirmação) para o mpv, limpa o cache e roda `dms clipboard clear`. Alterações no histórico
+confirmação) para o mpv, limpa o cache e roda `cliphist wipe`. Alterações no histórico
 passam por `edit_history`, que incrementa `App::generation`: leituras iniciadas antes são
 descartadas e o histórico é relido ao fim (`AppMsg::HistoryEdited`).
 
 **Histórico do clipboard.** `HistorySource` (`src/history.rs`) abstrai o gerenciador de
-clipboard. A implementação devolve os itens de texto (`Clip`, com o id), do mais antigo para o mais
+clipboard. A implementação (`Cliphist`, que lê o `cliphist list` e só decodifica com
+`cliphist decode` as prévias truncadas) devolve os itens de texto (`Clip`, com o id), do mais antigo para o mais
 recente, e sabe excluir um item, apagar tudo e acompanhar mudanças (`watch`).
 `fetch_links` filtra os links válidos (`src/url.rs`, só textos que são apenas um link
 http/https, sem imagens/documentos nem fotos do X) e remove repetidos.
