@@ -895,7 +895,6 @@ version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
- "base64",
  "ehttp",
  "gtk4",
  "image",

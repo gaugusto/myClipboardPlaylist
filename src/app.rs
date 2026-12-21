@@ -180,7 +180,7 @@ pub struct App {
 impl App {
     pub fn new(notifier: Notifier, settings: &Settings) -> Self {
         let cache = Arc::new(Cache::load());
-        let source: Arc<dyn HistorySource> = Arc::new(history::Dms);
+        let source: Arc<dyn HistorySource> = Arc::new(history::Cliphist);
         let watcher = {
             let notifier = notifier.clone();
             Watcher::start(source.clone(), move || {
